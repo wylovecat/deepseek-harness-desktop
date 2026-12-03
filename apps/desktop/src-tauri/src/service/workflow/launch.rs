@@ -75,6 +75,17 @@ fn log_fatal_report(log_path: &PathBuf, report_path: &Path) {
     }
 }
 
+/// 是否给 Harness 进程注入原生桥（`--require asar-native.cjs`）。
+///
+/// 归档核心需要物化钩子，按 `argv[1]` 是否落在 `.asar` 里判定；Linux 上无论核心
+/// 来自归档还是普通目录都要注入 sharp 护栏（issue #1641）：Electron 可执行文件
+/// 导出的系统 GLib 会抢在 libvips 自带的那份之前解析 `g_object_*`，断言刷屏后
+/// SIGTRAP 杀掉整个 Harness，而本地核心下 `argv[1]` 不含 `.asar`，旧判定让护栏
+/// 整体不加载。
+fn needs_native_bridge(dsh_binary: &Path) -> bool {
+    cfg!(target_os = "linux") || config::asar_ancestor(dsh_binary).is_some()
+}
+
 fn build_harness_args(
     dsh_binary: &Path,
     profile: &str,
@@ -846,7 +857,7 @@ pub(super) async fn launch_prepared(
         user_pnpm,
         core_version,
     } = plan;
-    let native_bridge = if config::asar_ancestor(&dsh_binary_path).is_some() {
+    let native_bridge = if needs_native_bridge(&dsh_binary_path) {
         Some(crate::service::core::prepare_native_bridge(&bin_dir)?)
     } else {
         None
@@ -1032,13 +1043,18 @@ pub(super) async fn launch_prepared(
     }
     mark_phase("patch_entry_preflight", &mut phase_started);
 
+    // 先问运行时自己：Electron 的 V8 cage 会把超出的请求静默钳住，不问就会把
+    // 「已下发 15000」当成「已生效 15000」（issue #1631）。
+    let runtime_cap = super::runtime::runtime_heap_cap(&node_abs).await;
     let inherited_heap_mb = super::heap::node_options_heap_limit_mb();
     let inherited_heap_flags = super::heap::node_options_has_heap_flags_env();
-    let heap_mb = super::heap::resolve_heap_limit_mb(
+    let requested_heap_mb = super::heap::resolve_heap_limit_mb(
         setting.harness_max_heap_mb,
         inherited_heap_flags,
         super::heap::physical_memory_mb(),
     );
+    let (heap_mb, runtime_clamped) =
+        super::heap::clamp_launch_request(requested_heap_mb, inherited_heap_mb, runtime_cap);
     // 命令行 `--max-old-space-size` 压得住 NODE_OPTIONS 里的同名 flag，却压不住
     // `--max-old-space-size-percentage`（V8 实测：只写 percentage 时命令行上限被
     // 完全无视）。既然这次要显式下发用户设置，就把继承来的堆 flag 从子进程环境里
@@ -1059,7 +1075,9 @@ pub(super) async fn launch_prepared(
     // 还提示 8192」这种自相矛盾的诊断（详见 heap.rs 的优先级说明）。
     match super::heap::effective_limit_mb(heap_mb, inherited_heap_mb) {
         Some(mb) => log::info!(
-            "Starting Harness process with effective heap limit {mb} MB (configured={:?}, inherited_from_node_options={:?})",
+            "Starting Harness process with effective heap limit {mb} MB (requested={requested_heap_mb:?}, runtime_cap={:?}, runtime_enforced={:?}, runtime_clamped={runtime_clamped}, configured={:?}, inherited_from_node_options={:?})",
+            runtime_cap.map(|cap| cap.max_request_mb),
+            runtime_cap.map(|cap| cap.enforced_mb),
             setting.harness_max_heap_mb,
             inherited_heap_mb
         ),
@@ -1278,6 +1296,18 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, "HARNESS_CLEANUP_FAILED: retained listener");
         assert_eq!(checked, vec![3080]);
+    }
+
+    #[test]
+    fn directory_core_receives_the_native_bridge_on_linux() {
+        let binary = Path::new("/opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js");
+        assert_eq!(needs_native_bridge(binary), cfg!(target_os = "linux"));
+    }
+
+    #[test]
+    fn archived_core_always_receives_the_native_bridge() {
+        let binary = Path::new("/opt/core/core-linux-x64.asar/node_modules/@deepseek-ai/dsh/lib/bin.js");
+        assert!(needs_native_bridge(binary));
     }
 
     fn text_args(args: &[OsString]) -> Vec<String> {

@@ -14,6 +14,8 @@ export const queryKeys = {
   info: ['info'] as const,
   /** CLI 链接状态（debug 面板） */
   cliStatus: ['cli_status'] as const,
+  /** 服务内存上限的实际生效值与运行时实测上限（debug 面板 / 崩溃提示） */
+  heapLimit: ['heap_limit'] as const,
   /** 开机自启开关 */
   launchOnLogin: ['launch_on_login'] as const,
   /** Harness 核心列表（local / app-<tag>） */
@@ -39,4 +41,8 @@ export const queryKeys = {
   dependenciesRoot: ['dependencies_root'] as const,
   remoteMachines: ['remote_machines'] as const,
   remoteEvents: ['remote_events'] as const,
+  remoteCoreVersions: ['remote_core_versions'] as const,
+  remoteCoreProfiles: (machineId: string) => ['remote_core_profiles', machineId] as const,
+  remoteCoreInstance: (machineId: string) => ['remote_core_instance', machineId] as const,
+  remoteCoreTarget: (machineId: string) => ['remote_core_target', machineId] as const,
 } as const

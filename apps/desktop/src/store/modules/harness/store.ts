@@ -599,6 +599,7 @@ export const harness = defineStore({
       // 使侧边栏相关查询缓存失效，重新打开/已挂载时自动拉取最新值。
       void queryClient.invalidateQueries({ queryKey: queryKeys.info })
       void queryClient.invalidateQueries({ queryKey: queryKeys.cliStatus })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.heapLimit })
       // 档案/核心切换后重启：当前档案的插件列表、核心来源状态一并刷新
       void queryClient.invalidateQueries({ queryKey: queryKeys.plugins })
       void queryClient.invalidateQueries({ queryKey: queryKeys.profiles })
@@ -910,7 +911,8 @@ export const harness = defineStore({
 
     /** 进入错误态（供本模块与 harness-updater 模块共用） */
     fail(message: string, logs?: string[], pluginConflictHint?: string, inotifyLimitHint?: string, keepServiceRunning = false, patchLayerHint?: string, heapOomHint?: string) {
-      this.errorMsg = message
+      // 空消息会让错误页只剩一个空白面板，用户与 E2E 都无从判断发生了什么。
+      this.errorMsg = (message ?? '').trim() === '' ? 'errors.unknown_startup_failure' : message
       this.errorLogs = logs ?? []
       this.pluginConflictHint = pluginConflictHint ?? ''
       this.inotifyLimitHint = inotifyLimitHint ?? ''
@@ -1108,6 +1110,25 @@ export const harness = defineStore({
       finally {
         this.busyAction = null
       }
+    },
+
+    /**
+     * 只刷新承载文档的页面，不碰核心进程。
+     *
+     * 壳层注入形态（生产）下本窗口文档就是那个页面，没有可重挂的子视图：`webviewKey`
+     * 只驱动看门狗与壳层状态，推进它不会重新拉取页面，表现为「点了没反应」。这种形态
+     * 只能整页重载——注入脚本会在新文档上重新挂起壳层。
+     * 独立壳层页（dev）由页面内 `<webview>` 承载，推进重载代次让它重挂即可。
+     */
+    reloadWebview() {
+      if (!this.serviceRunning)
+        return
+      webviewReloadGate.reset()
+      if (isHostedDocument()) {
+        globalThis.location.reload()
+        return
+      }
+      this.refreshWebview()
     },
   },
 })

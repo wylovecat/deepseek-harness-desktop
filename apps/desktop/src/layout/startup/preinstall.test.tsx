@@ -33,7 +33,7 @@ vi.mock('@/utils/clipboard', () => ({ writeClipboardText: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@/components/ellipsis', () => ({ Ellipsis: ({ children }: { children: ReactNode }) => <span>{children}</span> }))
-vi.mock('@/components/empty', () => ({ Empty: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock('@/components/empty', () => ({ Empty: ({ children, className }: { children: ReactNode, className?: string }) => <div className={className}>{children}</div> }))
 vi.mock('@/components/logs', () => ({ Logs: () => null }))
 vi.mock('@heroui/react', () => ({
   Button: ({ children, 'aria-label': ariaLabel }: { 'children': ReactNode, 'aria-label'?: string }) => <button type="button" aria-label={ariaLabel}>{children}</button>,
@@ -43,7 +43,7 @@ vi.mock('@heroui/react', () => ({
     { Content: ({ children }: { children: ReactNode }) => <>{children}</>, Control: ({ children }: { children: ReactNode }) => <>{children}</>, Indicator: () => null },
   ),
   Chip: ({ children, color }: { children: ReactNode, color?: string }) => <span data-color={color}>{children}</span>,
-  ScrollShadow: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ScrollShadow: ({ children, className, 'data-testid': testId }: { 'children': ReactNode, 'className'?: string, 'data-testid'?: string }) => <div className={className} data-testid={testId}>{children}</div>,
   Spinner: () => null,
   Switch: Object.assign(
     ({ children, isSelected, 'aria-label': ariaLabel }: { 'children'?: ReactNode, 'isSelected'?: boolean, 'aria-label'?: string }) => (

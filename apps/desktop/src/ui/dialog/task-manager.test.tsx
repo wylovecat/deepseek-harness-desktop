@@ -18,12 +18,14 @@ let client: QueryClient
 let rows: ReturnType<typeof fixtures>
 let failRead: boolean
 let ended: unknown[]
+let requests: string[]
 
 function fixtures() {
   return [
     { pid: 10, parent_pid: null, name: 'desktop', kind: 'desktop', cpu_percent: 1, memory_bytes: 104857600, run_time: 3601, start_time: 100, can_end: false },
     { pid: 20, parent_pid: 10, name: 'harness', kind: 'harness', cpu_percent: 12.5, memory_bytes: 209715200, run_time: 120, start_time: 101, can_end: false },
     { pid: 30, parent_pid: 20, name: 'worker', kind: 'child', cpu_percent: 2, memory_bytes: 52428800, run_time: 61, start_time: 102, can_end: true },
+    { pid: 40, parent_pid: 20, name: 'helper', kind: 'child', cpu_percent: 3, memory_bytes: 314572800, run_time: 30, start_time: 103, can_end: true },
   ]
 }
 
@@ -38,7 +40,15 @@ function Launcher() {
 async function openManager() {
   render(<StrictMode><QueryClientProvider client={client}><OverlaysProvider><Launcher /></OverlaysProvider></QueryClientProvider></StrictMode>)
   fireEvent.click(screen.getByText('Open tasks'))
-  await screen.findByRole('button', { name: 'worker task_manager.kind.child' })
+  await screen.findByRole('button', { name: 'desktop task_manager.kind.desktop' })
+}
+
+function expand() {
+  fireEvent.click(screen.getByTestId('dsh-task-manager-toggle-10'))
+}
+
+function rowPids() {
+  return within(screen.getByRole('table')).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1].textContent)
 }
 
 beforeEach(() => {
@@ -46,9 +56,11 @@ beforeEach(() => {
   rows = fixtures()
   failRead = false
   ended = []
+  requests = []
   restart.mockReset()
   toast.mockReset()
   mockIPC((command, args) => {
+    requests.push(command)
     if (command === 'get_task_manager_processes') {
       if (failRead)
         throw new Error('collector unavailable')
@@ -72,23 +84,40 @@ afterEach(() => {
 })
 
 describe('task manager', () => {
-  it('sorts actual process metrics and filters by PID', async () => {
+  it('folds every child process into the app root and expands in one level', async () => {
     await openManager()
     const table = screen.getByRole('table')
-    expect(within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1].textContent)).toEqual(['20', '10', '30'])
-    expect(screen.getByText('15.5%').textContent).toBe('15.5%')
-    expect(screen.getByText('350 MB').textContent).toBe('350 MB')
+    expect(rowPids()).toEqual(['10'])
+    expect(within(table).getByText('(4)')).toBeTruthy()
+    expand()
+    expect(rowPids()).toEqual(['10', '40', '20', '30'])
+    expand()
+    expect(rowPids()).toEqual(['10'])
+  })
+
+  it('sorts the folded children and filters by PID', async () => {
+    await openManager()
+    expand()
+    expect(rowPids()).toEqual(['10', '40', '20', '30'])
     fireEvent.click(screen.getByRole('button', { name: 'task_manager.pid' }))
-    expect(within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1].textContent)).toEqual(['10', '20', '30'])
+    expect(rowPids()).toEqual(['10', '20', '30', '40'])
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '30' } })
-    expect(within(table).getAllByRole('row')).toHaveLength(2)
-    expect(within(table).getByText('0:01:01').textContent).toBe('0:01:01')
+    expect(rowPids()).toEqual(['10', '30'])
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'missing' } })
-    expect(screen.getByText('task_manager.empty').textContent).toBe('task_manager.empty')
+    expect(screen.getByText('task_manager.empty')).toBeTruthy()
+  })
+
+  it('keeps the app root on top even when its parent link points elsewhere', async () => {
+    rows[0].parent_pid = 30
+    await openManager()
+    expect(rowPids()).toEqual(['10'])
+    expand()
+    expect(rowPids()).toEqual(['10', '40', '20', '30'])
   })
 
   it('protects the desktop and Harness roots from termination', async () => {
     await openManager()
+    expand()
     const end = screen.getByRole<HTMLButtonElement>('button', { name: 'task_manager.end' })
     expect(end.disabled).toBe(true)
     for (const name of ['desktop task_manager.kind.desktop', 'harness task_manager.kind.harness']) {
@@ -100,6 +129,7 @@ describe('task manager', () => {
 
   it('cancels without terminating and submits the confirmed process identity', async () => {
     await openManager()
+    expand()
     fireEvent.click(screen.getByRole('button', { name: 'worker task_manager.kind.child' }))
     fireEvent.click(screen.getByRole('button', { name: 'task_manager.end' }))
     const confirmation = await screen.findByRole('alertdialog')
@@ -116,6 +146,7 @@ describe('task manager', () => {
 
   it('clears an actionable selection when its PID is reused', async () => {
     await openManager()
+    expand()
     fireEvent.click(screen.getByRole('button', { name: 'worker task_manager.kind.child' }))
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'task_manager.end' }).disabled).toBe(false)
     rows[2].start_time = 200
@@ -126,6 +157,7 @@ describe('task manager', () => {
 
   it('shows refresh failures and disables termination on stale data', async () => {
     await openManager()
+    expand()
     fireEvent.click(screen.getByRole('button', { name: 'worker task_manager.kind.child' }))
     failRead = true
     fireEvent.click(screen.getByRole('button', { name: 'task_manager.refresh' }))
@@ -156,6 +188,7 @@ describe('task manager', () => {
   it('loads run logs when expanded', async () => {
     await openManager()
     fireEvent.click(screen.getByRole('button', { name: 'menu.run_logs' }))
-    expect((await screen.findByText('Harness service started')).textContent).toBe('Harness service started')
+    expect(await screen.findByText('Harness service started')).toBeTruthy()
+    expect(requests).toContain('read_run_logs')
   })
 })

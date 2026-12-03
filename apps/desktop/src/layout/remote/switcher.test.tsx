@@ -154,7 +154,7 @@ describe('remoteSwitcher 渲染', () => {
     expect(within(bare).getByText('remote.sync').closest('[role="menuitem"]')?.getAttribute('aria-disabled')).toBe('true')
   })
 
-  it('机器项：状态点语义（标识色优先内联 / 已连接绿 / 重连琥珀 / 放弃红）与状态文案', async () => {
+  it('机器项：不再缀连接状态文案，失败原因留在 title 里', async () => {
     engineMachines = [
       machineOf({ id: 'colored', name: 'colored', color: '#ff00ff', state: 'reconnecting' }),
       machineOf({ id: 'green', name: 'green', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' }),
@@ -164,19 +164,7 @@ describe('remoteSwitcher 渲染', () => {
     renderSwitcher()
     const menu = await openMenu()
 
-    const colored = within(menu).getByText('colored').closest('[role="menuitem"]')?.querySelector('[class*="rounded-full"]')
-    expect(colored?.getAttribute('style')).toContain('rgb(255, 0, 255)')
-
-    const green = within(menu).getByText('green').closest('[role="menuitem"]')?.querySelector('[class*="rounded-full"]')
-    expect(green?.className).toContain('bg-success')
-    expect(green?.getAttribute('style')).toBeNull()
-    expect(within(menu).getByText('remote.state.connected')).toBeTruthy()
-
-    const amber = within(menu).getByText('amber').closest('[role="menuitem"]')?.querySelector('[class*="rounded-full"]')
-    expect(amber?.className).toContain('bg-warning')
-
-    const red = within(menu).getByText('red').closest('[role="menuitem"]')?.querySelector('[class*="rounded-full"]')
-    expect(red?.className).toContain('bg-danger')
+    expect(within(menu).queryByText('remote.state.connected')).toBeNull()
     expect(within(menu).getByText('red').closest('[title]')?.getAttribute('title')).toContain('refused')
   })
 
@@ -186,7 +174,6 @@ describe('remoteSwitcher 渲染', () => {
     await selectMachine('alpha')
     const trigger = screen.getByRole('button', { name: 'remote.switcher' })
     expect(trigger.textContent).toContain('alpha')
-    expect(trigger.querySelector('span[class*="rounded-full"]')?.getAttribute('style')).toContain('rgb(18, 52, 86)')
     expect(changeSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4001', null)
 
     fireEvent.click(within(await openMenu()).getByText('remote.local'))
@@ -220,7 +207,7 @@ describe('remoteSwitcher 交互与降级', () => {
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toContain('alpha')
     expect(screen.queryByRole('dialog')).toBeNull()
     const menu = await openMenu()
-    expect(within(menu).getByText('alpha').closest('[role="menuitem"]')?.textContent).toContain('remote.state.connected')
+    expect(within(menu).getByText('alpha').closest('[role="menuitem"]')?.textContent).toContain('remote.current')
     expect(within(menu).getByText('remote.disconnect_active')).toBeTruthy()
     expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
   })
@@ -349,14 +336,11 @@ describe('remoteSwitcher 交互与降级', () => {
 })
 
 describe('remoteSwitcher 增强（4.4）', () => {
-  it('活动机器：状态点强制绿色 + 底部「断开当前连接」一键断开并回本地', async () => {
+  it('活动机器：底部「断开当前连接」一键断开并回本地', async () => {
     engineMachines = [machineOf({ id: 'm1', name: 'alpha', color: '#ff00ff', tintBorder: true, state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
     renderSwitcher()
     await selectMachine('alpha')
     const menu = await openMenu()
-    const dot = within(menu).getByText('alpha').closest('[role="menuitem"]')?.querySelector('[class*="rounded-full"]')
-    expect(dot?.className).toContain('bg-success')
-    expect(dot?.getAttribute('style')).toBeNull()
 
     fireEvent.click(within(menu).getByText('remote.disconnect_active'))
     await waitFor(() => {
@@ -374,17 +358,16 @@ describe('remoteSwitcher 增强（4.4）', () => {
     expect(changeSpy).toHaveBeenLastCalledWith('', null)
   })
 
-  it('重连机器显示重试倒计时；已知凭据类型缀在状态后', async () => {
+  it('机器行不再显示重试倒计时与凭据类型', async () => {
     engineMachines = [
       machineOf({ id: 'm1', name: 'alpha', state: 'reconnecting', nextRetryAt: Date.now() + 42_000 }),
       machineOf({ id: 'm2', name: 'beta', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4002', authMethod: 'key' }),
     ]
     renderSwitcher()
     const menu = await openMenu()
-    const alpha = within(menu).getByText('alpha').closest('[role="menuitem"]')
-    expect(alpha?.textContent).toContain('remote.retry_in')
-    const beta = within(menu).getByText('beta').closest('[role="menuitem"]')
-    expect(beta?.textContent).toContain('remote.auth.key')
+    expect(within(menu).queryByText('remote.retry_in')).toBeNull()
+    expect(within(menu).queryByText('remote.state.reconnecting')).toBeNull()
+    expect(within(menu).queryByText('remote.auth.key')).toBeNull()
   })
 })
 
@@ -409,24 +392,25 @@ describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => 
     expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
   })
 
-  it('未连接机器的新窗口按钮：url 置空（窗口内启动连接流程）', async () => {
+  it('未连接机器的新窗口按钮：先等连接成功再开新窗口', async () => {
     engineMachines = [machineOf({ id: 'm2', name: 'beta', state: 'disconnected' })]
     renderSwitcher()
     const menu = await openMenu()
     fireEvent.click(within(menu).getByRole('button', { name: 'remote.open_new_window' }))
+    await waitFor(() => expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(1))
     await waitFor(() => expect(invokeSpy).toHaveBeenCalledWith('remote_open_window', { machineId: 'm2' }))
     fireEvent.keyDown(menu, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
     expect(changeSpy).toHaveBeenLastCalledWith('', null)
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toContain('remote.local')
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
   })
 
-  it('机器行显示 user@host:port 副标题', async () => {
+  it('机器行把 user@host:port 收进 hover 才显示的 title', async () => {
     engineMachines = [machineOf({ id: 'm1', name: 'alpha', host: '10.1.1.1', port: 22, user: 'root', state: 'disconnected' })]
     renderSwitcher()
     const menu = await openMenu()
-    expect(within(menu).getByText('root@10.1.1.1:22')).toBeTruthy()
+    expect(within(menu).queryByText('root@10.1.1.1:22')).toBeNull()
+    expect(within(menu).getByText('alpha').closest('[title]')?.getAttribute('title')).toBe('root@10.1.1.1:22')
   })
 })

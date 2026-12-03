@@ -1,6 +1,6 @@
 import type { DshShortcutRow, DshViewCommand } from '@/hooks/use-dsh-shortcuts'
 import { useOverlay } from '@overlastic/react'
-import { deepEqual, useMount, useWatch } from '@reause/core'
+import { deepEqual, useEventListener, useMount, useWatch } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
 import { emitTo } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -16,7 +16,6 @@ import { useNativeNotifications } from '@/hooks/use-native-notifications'
 import { useNotificationAction } from '@/hooks/use-notification-action'
 import { useNotificationClicked } from '@/hooks/use-notification-clicked'
 import { store } from '@/store'
-import { CoreDownloadWidget } from '@/ui/core/core-download-widget'
 import { ConfigDialog } from '@/ui/dialog/config'
 import { Recovery } from '@/ui/plugin/recovery'
 import { isFullSidebarWindow, isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
@@ -75,6 +74,14 @@ export function Shell() {
         void store.setting.zoom(payload.action).catch(error => console.error('[Shell] zoom shortcut failed:', error))
     }
   })
+  // F5 与「刷新页面」按钮同一条路径：只重载承载文档的页面，不重启核心。
+  // 带修饰键的 F5 是平台强制重载，页内已消费的 F5 归页面，壳层都不抢。
+  useEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.key !== 'F5' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.repeat || event.defaultPrevented)
+      return
+    event.preventDefault()
+    store.harness.reloadWebview()
+  })
 
   // keep:effect 主窗口文档即 DSH：本机服务就绪后把当前 webview 导航到 DSH 页面。
   // `serviceHealthy` 在启动收尾阶段会反复翻转，重复导航会互相打断（ERR_ABORTED），
@@ -85,8 +92,13 @@ export function Shell() {
       return
     if (status !== 'ready' || !serviceHealthy || !webviewSrc)
       return
-    if (hostedNavigationRef.current !== null && hostedNavigationRef.current.generation === processGeneration)
+    // 只按 origin 判等：同一核心每次启动都会重新生成时间戳，全等比较会把同一地址判成新地址，
+    // 反复导航互相打断（ERR_UNEXPECTED）。真换了核心时 origin 必然不同。
+    if (hostedNavigationRef.current !== null
+      && hostedNavigationRef.current.generation === processGeneration
+      && new URL(hostedNavigationRef.current.url).origin === new URL(webviewSrc).origin) {
       return
+    }
     // 文档即 DSH 且自本文档挂载以来未换代：当前页面就是要导航的那个文档，
     // 再导航只会自我打断（页面重载会重建 store，因此基线恒为 0）。
     if (hostedNavigationRef.current === null && processGeneration === 0 && isHostedServiceDocument()
@@ -235,7 +247,6 @@ export function Shell() {
           <div className="absolute inset-0 z-10" data-testid="dsh-full-sidebar-cover" style={{ background: dshStyle.sidebar?.background }} />
         </If>
       </div>
-      <CoreDownloadWidget />
     </main>
   )
 }

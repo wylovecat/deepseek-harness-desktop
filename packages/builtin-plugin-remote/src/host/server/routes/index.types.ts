@@ -1,3 +1,4 @@
+import type { CoreProfileItem, CoreTarget, CoreTaskEvent, CoreVersionItem, RemoteInstanceStatus } from '../../../shared/core'
 import type { RemoteAuthMethod, RemoteConnectionState, RemoteProgress, RemoteTunnelMode } from '../../types/index'
 
 export interface RemoteMachineListItem {
@@ -75,6 +76,8 @@ export interface RemoteMachineIdBody {
 export interface RemoteInstallRequestBody {
   machineId?: string
   reinstall?: boolean
+  /** 用户已确认端口上实例档案不符、仍要强制重装（issue #1600 C 策略）。 */
+  ackProfileMismatch?: boolean
 }
 
 export interface RemoteAccessTunnelBody {
@@ -90,6 +93,38 @@ export interface GetAccessQuery {
 export interface GetMachinesEventsQuery {
   machineId?: string
   sinceSeq?: number
+}
+
+export interface GetCoreCurrentQuery {
+  machineId: string
+}
+
+export interface GetCoreProfilesQuery {
+  machineId: string
+}
+
+export interface GetCoreInstanceQuery {
+  machineId: string
+}
+
+export interface RemoteCoreCurrentResponse {
+  item?: CoreTarget
+  error?: string
+}
+
+export interface RemoteCoreProfilesResponse {
+  items?: CoreProfileItem[]
+  error?: string
+}
+
+export interface RemoteCoreInstanceResponse {
+  item?: RemoteInstanceStatus
+  error?: string
+}
+
+export interface RemoteCoreVersionsResponse {
+  items?: CoreVersionItem[]
+  error?: string
 }
 
 export interface RemoteMachineEventItem {
@@ -179,5 +214,27 @@ export interface SyncApplyItemResult {
 
 export interface SyncApplyResponse {
   items?: SyncApplyItemResult[]
+  error?: string
+}
+
+export interface RemoteCoreInstallBody {
+  machineId?: string
+  tag?: string
+  force?: boolean
+}
+
+export interface RemoteCoreTaskAcceptedResponse {
+  taskId?: string
+  error?: string
+}
+
+export interface GetCoreTasksEventsQuery {
+  taskId?: string
+  sinceSeq?: string | number
+}
+
+export interface RemoteCoreTaskEventsResponse {
+  items?: CoreTaskEvent[]
+  nextSeq?: number
   error?: string
 }

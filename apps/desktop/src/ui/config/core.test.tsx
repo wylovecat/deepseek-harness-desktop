@@ -13,12 +13,29 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   restart: vi.fn(),
   toast: Object.assign(vi.fn(), { close: vi.fn() }),
+  loadRemoteMachines: vi.fn(),
+  getCoreCurrent: vi.fn(),
+  getCoreProfiles: vi.fn(),
+  getCoreVersions: vi.fn(),
+  getCoreTasksEvents: vi.fn(),
+  postCoreInstall: vi.fn(),
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }))
 vi.mock('@/store', () => ({ store: { harness: { restart: mocks.restart } } }))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
+vi.mock('@/hooks/use-remote', () => ({
+  dotClassOf: () => 'bg-success',
+  loadRemoteMachines: mocks.loadRemoteMachines,
+}))
+vi.mock('@/apis/remote', () => ({
+  getCoreCurrent: mocks.getCoreCurrent,
+  getCoreProfiles: mocks.getCoreProfiles,
+  getCoreVersions: mocks.getCoreVersions,
+  getCoreTasksEvents: mocks.getCoreTasksEvents,
+  postCoreInstall: mocks.postCoreInstall,
+}))
 
 const localFixture: HarnessCore = {
   id: 'local',
@@ -71,15 +88,18 @@ function findDialog() {
 function renderCore() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   clients.add(client)
-  return render(
-    <I18nextProvider i18n={translations}>
-      <QueryClientProvider client={client}>
-        <OverlaysProvider>
-          <ConfigCore />
-        </OverlaysProvider>
-      </QueryClientProvider>
-    </I18nextProvider>,
-  )
+  return {
+    client,
+    ...render(
+      <I18nextProvider i18n={translations}>
+        <QueryClientProvider client={client}>
+          <OverlaysProvider>
+            <ConfigCore />
+          </OverlaysProvider>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    ),
+  }
 }
 
 function expectNoCoreOrProfileSwitch() {
@@ -101,7 +121,7 @@ function expectManagedWarning() {
 beforeEach(async () => {
   vi.clearAllMocks()
   cores = [{ ...localFixture }, { ...managedFixture }]
-  updateVersion = '0.2.3-rc.1'
+  updateVersion = '0.3.0-rc.1'
   updateError = null
   coreAsar = true
   coreAsarError = null
@@ -129,6 +149,11 @@ beforeEach(async () => {
     interpolation: { escapeValue: false },
   })
   mocks.restart.mockResolvedValue(undefined)
+  mocks.loadRemoteMachines.mockResolvedValue({ enabled: false, machines: [] })
+  mocks.getCoreCurrent.mockResolvedValue({ item: undefined, error: 'REMOTE_CORE_UNAVAILABLE' })
+  mocks.getCoreProfiles.mockResolvedValue({ items: [] })
+  mocks.getCoreVersions.mockResolvedValue({ items: [] })
+  mocks.getCoreTasksEvents.mockResolvedValue({ items: [] })
   mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
     if (command === 'get_cores')
       return cores.map(core => ({ ...core }))
@@ -202,7 +227,7 @@ describe('核心激活兼容性', () => {
     expect((screen.getByRole('button', { name: 'Open folder' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it.each(['0.2.1', '0.2.3-rc.1', '0.2.3'])('范围外的 app 版本不能激活：%s', async (version) => {
+  it.each(['0.2.1', '0.2.2-rc.0', '0.3.0'])('范围外的 app 版本不能激活：%s', async (version) => {
     cores = [{ ...managedFixture, version, active: false }]
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Incompatible versions (1)' }))
@@ -214,6 +239,21 @@ describe('核心激活兼容性', () => {
 
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expectNoCoreOrProfileSwitch()
+  })
+
+  it('0.2.3 系列的 app 版本按受支持版本激活', async () => {
+    cores = [{ ...managedFixture, id: 'app-dsh-0.2.3-1', version: '0.2.3', tag: 'dsh-0.2.3-1', active: false }]
+    renderCore()
+
+    const checkbox = await screen.findByRole('checkbox', { name: '0.2.3' })
+    expect((checkbox as HTMLInputElement).disabled).toBe(false)
+    fireEvent.click(checkbox)
+
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: 'app-dsh-0.2.3-1' }))
+    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
   it.each(['row', 'checkbox'])('远程已移除但无错误的 orphaned asar 核心仍可通过 %s 激活', async (target) => {
@@ -233,6 +273,18 @@ describe('核心激活兼容性', () => {
 })
 
 describe('本地核心更新档案安全', () => {
+  it('不再提供远端机器选择器，核心页只管理本机', async () => {
+    mocks.loadRemoteMachines.mockResolvedValue({
+      enabled: true,
+      machines: [{ id: 'build', name: 'Build box', state: 'connected' }],
+    })
+    renderCore()
+
+    expect(await screen.findByText('0.2.2-rc.1')).toBeTruthy()
+    expect(screen.queryByTestId('dsh-config-core-target')).toBeNull()
+    expect(screen.queryByTestId('dsh-core-remote-list')).toBeNull()
+  })
+
   it('在用本地核心不可原地更新，提示先切受管核心且不发送更新命令', async () => {
     cores[0].active = true
     cores[1].active = false
@@ -250,7 +302,7 @@ describe('本地核心更新档案安全', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Update Local Core' }))
 
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Local core updated: 0.2.3-rc.1', {
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Local core updated: 0.3.0-rc.1', {
       variant: 'success',
       description: 'The desktop will keep using the current managed core. Switch back to the local core manually.',
       timeout: 10_000,
@@ -258,13 +310,13 @@ describe('本地核心更新档案安全', () => {
     expect(mocks.invoke).toHaveBeenCalledWith('update_local_core')
     expect((screen.getByRole('checkbox', { name: '0.2.2-rc.2' }) as HTMLInputElement).checked).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Incompatible versions (1)' }))
-    const updatedLocal = screen.getByRole('checkbox', { name: '0.2.3-rc.1' })
+    const updatedLocal = screen.getByRole('checkbox', { name: '0.3.0-rc.1' })
     expect((updatedLocal as HTMLInputElement).checked).toBe(false)
     fireEvent.click(updatedLocal)
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(mocks.toast).toHaveBeenLastCalledWith('Local core version is unsupported', {
       variant: 'warning',
-      description: 'This desktop supports only dsh 0.2.2, starting from 0.2.2-rc.1. Install a supported local version before switching back.',
+      description: 'This desktop supports only dsh 0.2, starting from 0.2.2-rc.1. Install a supported local version before switching back.',
       timeout: 10_000,
     })
     expectNoCoreOrProfileSwitch()
@@ -277,7 +329,7 @@ describe('本地核心更新档案安全', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Update Local Core' }))
 
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Local core updated: 0.2.3-rc.1', {
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Local core updated: 0.3.0-rc.1', {
       variant: 'success',
       description: 'The desktop will keep using the current managed core. Switch back to the local core manually.',
       timeout: 10_000,
@@ -525,5 +577,14 @@ describe('核心目录（依赖根）迁移', () => {
     const change = await screen.findByRole('button', { name: enUS['core.deps_root_change'] }) as HTMLButtonElement
     expect(change.disabled).toBe(true)
     expect(screen.getByText(enUS['core.deps_root_locked'])).toBeTruthy()
+  })
+})
+
+describe('面板头部控件顺序', () => {
+  it('头部只保留高级选项开关与刷新，不再有机器选择器', async () => {
+    renderCore()
+
+    expect(await screen.findByRole('switch', { name: 'Advanced options' })).toBeTruthy()
+    expect(screen.queryByTestId('dsh-config-core-target')).toBeNull()
   })
 })

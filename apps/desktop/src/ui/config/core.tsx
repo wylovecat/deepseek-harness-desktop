@@ -468,7 +468,6 @@ export function ConfigCore() {
           </div>
         )}
       />
-
       {/* 加载 / 失败 / 列表 */}
       <Panel.Loadable loading={loading} error={error}>
         <div className="flex flex-col gap-4">
@@ -678,7 +677,6 @@ export function ConfigCore() {
           ))}
         </div>
       </Panel.Loadable>
-
     </div>
   )
 }

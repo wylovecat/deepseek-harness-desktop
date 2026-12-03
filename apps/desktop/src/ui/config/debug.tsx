@@ -1,6 +1,6 @@
-import type { RuntimeInfo } from '@/types'
-import { ArrowRotateRight, ArrowUpRightFromSquare, ChevronRight, CircleInfo, Copy, Power, TriangleExclamation } from '@gravity-ui/icons'
-import { Button, Chip, Description, Input, InputGroup, Link, ListBox, Select, Spinner, Switch, Tooltip } from '@heroui/react'
+import type { HeapLimitInfo, RuntimeInfo } from '@/types'
+import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, ChevronRight, CircleInfo, Copy, Power, TriangleExclamation } from '@gravity-ui/icons'
+import { Button, Chip, Description, Input, InputGroup, Link, Spinner, Switch, Tooltip } from '@heroui/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
@@ -11,12 +11,11 @@ import { Info } from '@/components/info'
 import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
 import { useListen } from '@/hooks/use-listen'
-import { changeLanguage } from '@/i18n'
+import { useRemoteShellMachine } from '@/hooks/use-remote-shell'
 import { store } from '@/store'
 import { HARNESS_HEAP_MAX_MB, HARNESS_HEAP_MIN_MB } from '@/store/modules/setting'
-import { ConfigAutoUpdate } from '@/ui/config/components/auto-update'
-import { ConfigCloseAction } from '@/ui/config/components/close-action'
-import { ConfigLaunchOnLogin } from '@/ui/config/components/launch-on-login'
+import { ApplicationPreferences } from '@/ui/config/components/application-preferences'
+import { RemoteApplication } from '@/ui/config/components/remote-application'
 import { writeClipboardText } from '@/utils/clipboard'
 import { isSocksProxy } from '@/utils/proxy'
 import { toast } from '@/utils/toast'
@@ -43,8 +42,23 @@ const PROXY_TEST_MESSAGE: Record<string, string> = {
   status: 'network.test_status',
 }
 
+/**
+ * 「应用」面板：本机窗口描述本机核心，远端窗口描述那台机器上的实例。
+ *
+ * 两块内容互不相通——远端窗口里点本机的重启/停止动的是发起端的核心，正是
+ * issue #1630 报的问题，所以这里按窗口归属分叉，不做「同一套按钮两处生效」。
+ */
 export function ConfigDebug() {
-  const { t, i18n } = useTranslation()
+  const machineId = useRemoteShellMachine()
+  // 窗口归属还没落地时先不渲染：按「本机」渲染会先闪一帧本机面板，
+  // 并把 get_runtime_info / get_cli_link_status 真的发到发起端去。
+  if (machineId === undefined)
+    return null
+  return machineId === null ? <LocalApplication /> : <RemoteApplication machineId={machineId} />
+}
+
+function LocalApplication() {
+  const { t } = useTranslation()
   const { serviceRunning, busyAction } = useStore(store.harness)
   const { updateInfo } = useStore(store.harnessUpdater)
 
@@ -59,9 +73,15 @@ export function ConfigDebug() {
     queryFn: () => invoke<RuntimeInfo>('get_runtime_info'),
   })
 
-  // 设置变更（如端口避让后服务地址变化）会让运行时信息过期，重拉一次
+  const { data: heapLimit, refetch: refreshHeapLimit } = useQuery({
+    queryKey: queryKeys.heapLimit,
+    queryFn: () => invoke<HeapLimitInfo>('get_heap_limit_info').catch(() => null),
+  })
+
+  // 设置变更（如端口避让后服务地址变化、内存上限改动）会让这两份数据过期，重拉一次
   useListen('setting_updated', () => {
     void refreshInfo()
+    void refreshHeapLimit()
   })
 
   const { port: savedPort, proxy_url: savedProxy, harness_max_heap_mb: savedHeapMb } = useStore(store.setting)
@@ -72,6 +92,8 @@ export function ConfigDebug() {
   const heapValue = heapInput ?? String(savedHeapMb ?? '')
   /** 空输入代表自动值（null），其余按数字解析，非法值交给保存前的整数校验拦下 */
   const parsedHeap = heapValue.trim() === '' ? null : Number(heapValue)
+  /** 运行时实测上限；探测失败时退回设置允许的绝对上限，保持原有范围 */
+  const runtimeMaxMb = heapLimit?.runtime_max_mb ?? HARNESS_HEAP_MAX_MB
 
   const { data: cliStatus, refetch: refreshCliStatus } = useQuery({
     queryKey: queryKeys.cliStatus,
@@ -204,21 +226,18 @@ export function ConfigDebug() {
     },
   })
 
-  const { mutate: onChangeLanguage } = useMutation({
-    mutationFn: (language: string) => changeLanguage(language),
-    onError: (err: unknown) => {
-      console.error('[ConfigDebug] save language failed:', err)
-      toast(t('messages.language_save_failed'), { variant: 'danger' })
-    },
-  })
-
   const { mutate: onSaveHeap } = useMutation({
     mutationFn: async (mb: number | null) => {
+      // 首次探测未返回时 runtimeMaxMb 只是绝对上限回退值，此时落库可能存进运行时给不了的数
+      if (heapLimit === undefined) {
+        throw new Error('HEAP_PROBE_PENDING')
+      }
       // 空输入 = 交回自动值；Rust 侧把 0 归一化为 None（物理内存一半，见 workflow/heap.rs）
-      if (mb !== null && (!Number.isInteger(mb) || mb < HARNESS_HEAP_MIN_MB || mb > HARNESS_HEAP_MAX_MB)) {
+      if (mb !== null && (!Number.isInteger(mb) || mb < HARNESS_HEAP_MIN_MB || mb > runtimeMaxMb)) {
         throw new Error('HEAP_INVALID')
       }
       await store.setting.update({ harnessMaxHeapMb: mb ?? 0 })
+      void refreshHeapLimit()
       const key = toast(t('messages.heap_changed'), {
         variant: 'accent',
         description: t('messages.heap_restart_hint'),
@@ -235,7 +254,7 @@ export function ConfigDebug() {
     onError: (err: unknown) => {
       console.error('[ConfigDebug] save heap limit failed:', err)
       if (String(err).includes('HEAP_INVALID')) {
-        toast(t('messages.heap_invalid'), { variant: 'danger' })
+        toast(t('messages.heap_invalid', { max: runtimeMaxMb }), { variant: 'danger' })
       }
       else {
         toast(t('messages.heap_save_failed'), { variant: 'danger' })
@@ -302,6 +321,17 @@ export function ConfigDebug() {
             >
               <If cond={busyAction === 'openBrowser'} then={<Spinner size="sm" color="current" />} else={<ArrowUpRightFromSquare className="size-3.5" />} />
             </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              isIconOnly
+              data-testid="dsh-config-reload-page"
+              onPress={store.harness.reloadWebview}
+              isDisabled={busyAction !== null || !serviceRunning}
+              aria-label={t('app.reload_page')}
+            >
+              <ArrowsRotateRight className="size-3.5" />
+            </Button>
           </div>
         </div>
       </div>
@@ -351,33 +381,7 @@ export function ConfigDebug() {
       </div>
       <div className="border-t border-line/30" />
       <div className="space-y-1.5">
-        <ConfigAutoUpdate />
-        <ConfigLaunchOnLogin />
-        <ConfigCloseAction />
-
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-ink">{t('ui.language')}</span>
-          <Select
-            variant="secondary"
-            selectedKey={i18n.language}
-            onSelectionChange={key => onChangeLanguage(String(key))}
-            className="w-[80px]"
-            aria-label={t('ui.language')}
-          >
-            <Select.Trigger data-testid="dsh-config-language-select" className="min-h-8! h-8 py-0 items-center">
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox>
-                <ListBox.Item data-testid="dsh-config-language-option-zh" className="min-h-8!" id="zh-CN" textValue={t('ui.languages.zh')}>{t('ui.languages.zh')}</ListBox.Item>
-                <ListBox.Item data-testid="dsh-config-language-option-en" className="min-h-8!" id="en-US" textValue={t('ui.languages.en')}>{t('ui.languages.en')}</ListBox.Item>
-                <ListBox.Item data-testid="dsh-config-language-option-ko" className="min-h-8!" id="ko-KR" textValue={t('ui.languages.ko')}>{t('ui.languages.ko')}</ListBox.Item>
-                <ListBox.Item data-testid="dsh-config-language-option-ru" className="min-h-8!" id="ru-RU" textValue={t('ui.languages.ru')}>{t('ui.languages.ru')}</ListBox.Item>
-              </ListBox>
-            </Select.Popover>
-          </Select>
-        </div>
+        <ApplicationPreferences />
         <div className="border-t border-line/30" />
 
         <div className="flex items-center justify-between gap-2">
@@ -468,30 +472,47 @@ export function ConfigDebug() {
             </Button>
           </div>
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-ink">{t('ui.heap_limit')}</span>
-          <div className="flex items-center gap-1.5">
-            <InputGroup variant="secondary" className="w-24 h-8 min-h-8!">
-              <InputGroup.Input
-                type="number"
-                value={heapValue}
-                placeholder={t('ui.heap_limit_auto')}
-                onChange={e => setHeapInput(e.target.value)}
-                className="min-w-0 py-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                aria-label={t('ui.heap_limit')}
-                data-testid="dsh-config-heap-input"
-              />
-              <InputGroup.Suffix className="px-1.5" data-testid="dsh-config-heap-unit">MB</InputGroup.Suffix>
-            </InputGroup>
-            <Button
-              size="sm"
-              variant="primary"
-              className="h-8"
-              onPress={() => onSaveHeap(parsedHeap)}
-            >
-              {t('buttons.save')}
-            </Button>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink">{t('ui.heap_limit')}</span>
+            <div className="flex items-center gap-1.5">
+              <InputGroup variant="secondary" className="w-24 h-8 min-h-8!">
+                <InputGroup.Input
+                  type="number"
+                  value={heapValue}
+                  min={HARNESS_HEAP_MIN_MB}
+                  max={runtimeMaxMb}
+                  placeholder={t('ui.heap_limit_auto')}
+                  onChange={e => setHeapInput(e.target.value)}
+                  className="min-w-0 py-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  aria-label={t('ui.heap_limit')}
+                  data-testid="dsh-config-heap-input"
+                />
+                <InputGroup.Suffix className="px-1.5" data-testid="dsh-config-heap-unit">MB</InputGroup.Suffix>
+              </InputGroup>
+              <Button
+                size="sm"
+                variant="primary"
+                className="h-8"
+                onPress={() => onSaveHeap(parsedHeap)}
+                isDisabled={heapLimit === undefined}
+                data-testid="dsh-config-heap-save"
+              >
+                {t('buttons.save')}
+              </Button>
+            </div>
           </div>
+          <If cond={heapLimit?.runtime_max_mb != null}>
+            <div className="text-right" data-testid="dsh-config-heap-runtime">
+              <Description className="text-[10px] text-muted/70">
+                <If
+                  cond={heapLimit?.clamped === true}
+                  then={t('ui.heap_limit_clamped', { max: runtimeMaxMb, effective: heapLimit?.effective_mb })}
+                  else={t('ui.heap_limit_runtime', { max: runtimeMaxMb })}
+                />
+              </Description>
+            </div>
+          </If>
         </div>
 
         <div className="border-t border-line/30" />

@@ -1,12 +1,27 @@
-import type { PlanSession } from '../service/session.types'
-import { eventOf } from '../../shared/content-risk'
-
 const IN_PROGRESS = 'in_progress'
 const PENDING = 'pending'
+
+interface SessionEvent {
+  type?: string
+  data?: unknown
+}
+
+export interface SettleSession {
+  snapshotEvents?: () => readonly unknown[]
+  append: (type: 'todo/write', data: { todos: readonly unknown[] }) => unknown
+}
 
 interface TodoItem {
   content: string
   status: string
+}
+
+function eventOf(value: unknown): SessionEvent | undefined {
+  if (typeof value !== 'object' || value === null)
+    return undefined
+  const record = value as { event?: unknown }
+  const event = record.event ?? value
+  return typeof event === 'object' && event !== null ? event as SessionEvent : undefined
 }
 
 export function latestTodos(events: readonly unknown[] | undefined): TodoItem[] | undefined {
@@ -30,7 +45,7 @@ export function settledTodos(todos: readonly TodoItem[] | undefined): TodoItem[]
   return todos.map(todo => todo.status === IN_PROGRESS ? { ...todo, status: PENDING } : todo)
 }
 
-export function settleTodos(session: PlanSession): void {
+export function settleTodos(session: SettleSession): void {
   const events = session.snapshotEvents?.()
   if (events === undefined || typeof session.append !== 'function')
     return
@@ -39,7 +54,7 @@ export function settleTodos(session: PlanSession): void {
     session.append('todo/write', { todos: settled })
 }
 
-export function handleTurnEnd(session: PlanSession, event: unknown): void {
+export function handleTurnEnd(session: SettleSession, event: unknown): void {
   if (eventOf(event)?.type !== 'turn/end')
     return
   queueMicrotask(() => settleTodos(session))

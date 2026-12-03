@@ -58,9 +58,44 @@ export function postMachinesInstall(body: Types.PostApiTauriRemoteMachinesInstal
   return ofetch<Types.PostApiTauriRemoteMachinesInstallResponse>('/api/tauri/remote/machines/install', { method: 'post', body, ...options })
 }
 
+/** @method post */
+export function postMachinesRestart(body: Types.PostApiTauriRemoteMachinesRestartBody, options?: FetchOptions) {
+  return ofetch<Types.PostApiTauriRemoteMachinesRestartResponse>('/api/tauri/remote/machines/restart', { method: 'post', body, ...options })
+}
+
 /** @method get */
 export function getMachinesEvents(params?: Types.GetApiTauriRemoteMachinesEventsQuery, options?: FetchOptions) {
-  return ofetch<Types.GetApiTauriRemoteMachinesEventsResponse>('/api/tauri/remote/machines/events', { method: 'get', params, ...options })
+  return ofetch<Types.GetApiTauriRemoteMachinesEventsResponse>('/api/tauri/remote/machines/events', { method: 'get', ...params === undefined ? {} : { params }, ...options })
+}
+
+/** @method get */
+export function getCoreCurrent(params: Types.GetApiTauriRemoteCoreCurrentQuery, options?: FetchOptions) {
+  return ofetch<Types.GetApiTauriRemoteCoreCurrentResponse>('/api/tauri/remote/core/current', { method: 'get', ...params === undefined ? {} : { params }, ...options })
+}
+
+/** @method get */
+export function getCoreInstance(params: Types.GetApiTauriRemoteCoreInstanceQuery, options?: FetchOptions) {
+  return ofetch<Types.GetApiTauriRemoteCoreInstanceResponse>('/api/tauri/remote/core/instance', { method: 'get', ...params === undefined ? {} : { params }, ...options })
+}
+
+/** @method get */
+export function getCoreProfiles(params: Types.GetApiTauriRemoteCoreProfilesQuery, options?: FetchOptions) {
+  return ofetch<Types.GetApiTauriRemoteCoreProfilesResponse>('/api/tauri/remote/core/profiles', { method: 'get', ...params === undefined ? {} : { params }, ...options })
+}
+
+/** @method get */
+export function getCoreVersions(options?: FetchOptions) {
+  return ofetch<Types.GetApiTauriRemoteCoreVersionsResponse>('/api/tauri/remote/core/versions', { method: 'get', ...options })
+}
+
+/** @method post */
+export function postCoreInstall(body: Types.PostApiTauriRemoteCoreInstallBody, options?: FetchOptions) {
+  return ofetch<Types.PostApiTauriRemoteCoreInstallResponse>('/api/tauri/remote/core/install', { method: 'post', body, ...options })
+}
+
+/** @method get */
+export function getCoreTasksEvents(params?: Types.GetApiTauriRemoteCoreTasksEventsQuery, options?: FetchOptions) {
+  return ofetch<Types.GetApiTauriRemoteCoreTasksEventsResponse>('/api/tauri/remote/core/tasks/events', { method: 'get', ...params === undefined ? {} : { params }, ...options })
 }
 
 /** @method get */
@@ -75,7 +110,7 @@ export function postSyncApply(body: Types.PostApiTauriRemoteSyncApplyBody, optio
 
 /** @method get */
 export function getAccess(params?: Types.GetApiTauriRemoteAccessQuery, options?: FetchOptions) {
-  return ofetch<Types.GetApiTauriRemoteAccessResponse>('/api/tauri/remote/access', { method: 'get', params, ...options })
+  return ofetch<Types.GetApiTauriRemoteAccessResponse>('/api/tauri/remote/access', { method: 'get', ...params === undefined ? {} : { params }, ...options })
 }
 
 /** @method post */

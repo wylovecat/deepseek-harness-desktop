@@ -397,149 +397,152 @@ export function ConfigProfile() {
         )}
       />
 
-      {/* 加载 / 失败 / 列表 */}
-      <Panel.Loadable loading={loading} error={error}>
-        <div className="flex flex-col gap-4">
-          {profiles.map(profile => (
-            <Item
-              key={profile.id}
-              onClick={() => onActivate(profile.id)}
-              left={(
-                <div className="flex min-w-0 items-baseline gap-1">
-                  <Label className="min-w-0 truncate text-sm font-medium text-ink">
-                    {profile.name}
-                  </Label>
-                  <If cond={profile.builtin}>
-                    <Description className="min-w-0 text-xs text-muted">
-                      <Ellipsis>{t('profiles.default_desc')}</Ellipsis>
-                    </Description>
-                  </If>
-                </div>
-              )}
-              right={(
-                <>
-                  <Checkbox
-                    isSelected={profile.active}
-                    isDisabled={busy}
-                    onChange={() => onActivate(profile.id)}
-                    aria-label={profile.name}
-                    className="shrink-0"
-                  >
-                    <Checkbox.Content>
-                      <Checkbox.Control>
-                        <Checkbox.Indicator />
-                      </Checkbox.Control>
-                    </Checkbox.Content>
-                  </Checkbox>
-                  {/* 单独包一层拦冒泡：行本体是「切换档案」，按钮点击不该顺带切档案 */}
-                  <span onClick={event => event.stopPropagation()}>
-                    <Button
-                      size="sm"
-                      variant="tertiary"
-                      className="h-7"
+      {/* 本机作用域：桌面壳提供完整功能（新建、克隆、切换、删除、迁移） */}
+      <>
+        {/* 加载 / 失败 / 列表 */}
+        <Panel.Loadable loading={loading} error={error}>
+          <div className="flex flex-col gap-4">
+            {profiles.map(profile => (
+              <Item
+                key={profile.id}
+                onClick={() => onActivate(profile.id)}
+                left={(
+                  <div className="flex min-w-0 items-baseline gap-1">
+                    <Label className="min-w-0 truncate text-sm font-medium text-ink">
+                      {profile.name}
+                    </Label>
+                    <If cond={profile.builtin}>
+                      <Description className="min-w-0 text-xs text-muted">
+                        <Ellipsis>{t('profiles.default_desc')}</Ellipsis>
+                      </Description>
+                    </If>
+                  </div>
+                )}
+                right={(
+                  <>
+                    <Checkbox
+                      isSelected={profile.active}
                       isDisabled={busy}
-                      onPress={() => void openProfileWindow(profile)}
+                      onChange={() => onActivate(profile.id)}
+                      aria-label={profile.name}
+                      className="shrink-0"
                     >
-                      {t('profiles.open_window')}
-                    </Button>
-                  </span>
-                  <If cond={advanced}>
-                    <Chip
-                      size="sm"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        setActiveView({ profile: profile.id })
-                      }}
-                    >
-                      {t('backup.manage')}
-                    </Chip>
+                      <Checkbox.Content>
+                        <Checkbox.Control>
+                          <Checkbox.Indicator />
+                        </Checkbox.Control>
+                      </Checkbox.Content>
+                    </Checkbox>
+                    {/* 单独包一层拦冒泡：行本体是「切换档案」，按钮点击不该顺带切档案 */}
+                    <span onClick={event => event.stopPropagation()}>
+                      <Button
+                        size="sm"
+                        variant="tertiary"
+                        className="h-7"
+                        isDisabled={busy}
+                        onPress={() => void openProfileWindow(profile)}
+                      >
+                        {t('profiles.open_window')}
+                      </Button>
+                    </span>
+                    <If cond={advanced}>
+                      <Chip
+                        size="sm"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setActiveView({ profile: profile.id })
+                        }}
+                      >
+                        {t('backup.manage')}
+                      </Chip>
+                      <Chip
+                        className={busy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
+                        color="accent"
+                        size="sm"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          if (!busy)
+                            openCloneDialog(profile)
+                        }}
+                      >
+                        {t('profiles.clone')}
+                      </Chip>
+                    </If>
                     <Chip
                       className={busy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
-                      color="accent"
+                      variant="primary"
+                      color="danger"
                       size="sm"
                       onClick={(event) => {
                         event.stopPropagation()
-                        if (!busy)
-                          openCloneDialog(profile)
+                        if (busy)
+                          return
+                        if (profile.builtin) {
+                          onReset(profile.id)
+                          return
+                        }
+                        onRemove(profile.id)
                       }}
                     >
-                      {t('profiles.clone')}
+                      {profile.builtin ? t('profiles.reset') : t('profiles.remove')}
                     </Chip>
-                  </If>
-                  <Chip
-                    className={busy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
-                    variant="primary"
-                    color="danger"
-                    size="sm"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      if (busy)
-                        return
-                      if (profile.builtin) {
-                        onReset(profile.id)
-                        return
-                      }
-                      onRemove(profile.id)
-                    }}
-                  >
-                    {profile.builtin ? t('profiles.reset') : t('profiles.remove')}
-                  </Chip>
-                </>
-              )}
-            />
-          ))}
-          {/* 新建档案：内联输入 or 触发入口 */}
-          <If
-            cond={!creating}
-            else={(
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center gap-2 px-1">
-                  <Input
-                    autoFocus
-                    variant="secondary"
-                    className="h-8 flex-1"
-                    placeholder={t('profiles.name_placeholder')}
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter')
-                        commitCreate()
-                    }}
+                  </>
+                )}
+              />
+            ))}
+            {/* 新建档案：内联输入 or 触发入口 */}
+            <If
+              cond={!creating}
+              else={(
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2 px-1">
+                    <Input
+                      autoFocus
+                      variant="secondary"
+                      className="h-8 flex-1"
+                      placeholder={t('profiles.name_placeholder')}
+                      value={name}
+                      onChange={e => setName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter')
+                          commitCreate()
+                      }}
+                    />
+                    <Button size="sm" variant="tertiary" className="h-8" onPress={cancelCreate}>
+                      {t('profiles.create_cancel')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      className="h-8"
+                      isDisabled={!name.trim() || createNameHint !== null || busy}
+                      onPress={commitCreate}
+                    >
+                      {t('profiles.create_confirm')}
+                    </Button>
+                  </div>
+                  <If
+                    cond={createNameHint !== null}
+                    then={(
+                      <p className="px-1 text-xs text-muted">{createNameHint}</p>
+                    )}
                   />
-                  <Button size="sm" variant="tertiary" className="h-8" onPress={cancelCreate}>
-                    {t('profiles.create_cancel')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    className="h-8"
-                    isDisabled={!name.trim() || createNameHint !== null || busy}
-                    onPress={commitCreate}
-                  >
-                    {t('profiles.create_confirm')}
-                  </Button>
                 </div>
-                <If
-                  cond={createNameHint !== null}
-                  then={(
-                    <p className="px-1 text-xs text-muted">{createNameHint}</p>
-                  )}
-                />
-              </div>
-            )}
-          >
-            <Button
-              onClick={startCreate}
-              variant="tertiary"
-              className="flex w-full"
-              isDisabled={busy}
+              )}
             >
-              <Plus className="size-3.5" />
-              <span>{t('profiles.new_profile')}</span>
-            </Button>
-          </If>
-        </div>
-      </Panel.Loadable>
+              <Button
+                onClick={startCreate}
+                variant="tertiary"
+                className="flex w-full"
+                isDisabled={busy}
+              >
+                <Plus className="size-3.5" />
+                <span>{t('profiles.new_profile')}</span>
+              </Button>
+            </If>
+          </div>
+        </Panel.Loadable>
+      </>
 
       {/* 克隆档案：命名对话框（创建型，accent；可编辑建议名称） */}
       <AlertDialog

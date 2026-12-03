@@ -39,10 +39,26 @@ export function reinstallOf(value: { reinstall?: unknown }): boolean {
   return value.reinstall === true
 }
 
+export function ackProfileMismatchOf(value: { ackProfileMismatch?: unknown }): boolean {
+  return value.ackProfileMismatch === true
+}
+
 export function enabledOf(value: { enabled?: unknown }): boolean {
   if (typeof value.enabled !== 'boolean')
     throw new Error('missing enabled')
   return value.enabled
+}
+
+export function coreTagOf(value: { tag?: unknown }): string {
+  if (typeof value.tag !== 'string' || !/^[\w.-]+$/u.test(value.tag))
+    throw new Error('invalid tag')
+  return value.tag
+}
+
+export function taskIdOf(value: { taskId?: unknown }): string {
+  if (typeof value.taskId !== 'string' || value.taskId === '')
+    throw new Error('missing taskId')
+  return value.taskId
 }
 
 export function sinceSeqOf(value: { sinceSeq?: unknown }): number | undefined {

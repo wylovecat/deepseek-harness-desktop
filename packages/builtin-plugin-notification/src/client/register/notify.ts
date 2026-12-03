@@ -8,7 +8,7 @@ import { APPROVE_ACTION_ID, REJECT_ACTION_ID, REPLY_ACTION_ID } from '../constan
 import { locale } from '../locales'
 import { answerQuestionBatch, approveInteraction, pendingDetail, pendingIdentity, pendingNotificationKind, readPendingInteraction, rejectInteraction } from '../service/approval'
 import { allowPendingNotification, allowTurnNotification, boundText, notificationTag } from '../service/decision'
-import { showNativeNotification } from '../service/native'
+import { closeNativeNotifications, showNativeNotification } from '../service/native'
 import { advanceQuestionWizard, canDriveQuestions, questionWizardStep, syncQuestionWizard } from '../service/question-wizard'
 import { createSoundPlayer } from '../service/sound'
 import { readTurnEnd } from '../service/turn-end'
@@ -52,6 +52,10 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   const seenRunning = new Map<string, boolean | undefined>()
   const seenPending = new Map<string, string | undefined>()
   const timers = new Map<string, () => void>()
+  // 已投递到系统通知中心的通知：tag → 发起它的会话。用户回到该会话时按这张表关掉。
+  const delivered = new Map<string, string>()
+  // 正在关闭的 tag：同一批通知不并发重复提交。
+  const closing = new Set<string>()
   let sequence = 0
 
   const readSessions = (): SessionsFace | undefined => ctx.get('sessions') as SessionsFace | undefined
@@ -106,24 +110,63 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     await emit('dsh://notification-ready', { sourceOrigin: location.origin })
   })().catch(error => console.error(`[${PLUGIN_ID}] notification listener failed`, error))
 
+  /** 用户回到某个会话即视为已读：把这个会话还挂在系统通知中心里的通知关掉。 */
+  const dismissSession = (sessionId: string): void => {
+    if (delivered.size === 0)
+      return
+    const tags = [...delivered].filter(([tag, owner]) => owner === sessionId && !closing.has(tag)).map(([tag]) => tag)
+    if (tags.length === 0)
+      return
+    for (const tag of tags)
+      closing.add(tag)
+    void closeNativeNotifications(tags).then((closed) => {
+      for (const tag of tags)
+        closing.delete(tag)
+      // 桥拒绝了就留着记录，用户下次回到这个会话时再试。
+      if (!closed)
+        return
+      for (const tag of tags)
+        delivered.delete(tag)
+    })
+  }
+
+  /** 窗口回到前台时，用户正停在的那个会话的通知就算已读。 */
+  const dismissViewed = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      return
+    const current = adapter.sessionList()?.current
+    if (!current)
+      return
+    dismissSession(current)
+  }
+
+  // 窗口回到前台就按「用户此刻在看哪个会话」清掉那个会话的通知（issue #1587）。
+  if (typeof document !== 'undefined')
+    controller.listen('visibilitychange', dismissViewed)
+
   const notify = (sessionId: string, kind: NotificationKind, title: string, body: string, requireInteraction: boolean, actions?: NativeNotificationAction[], onAction?: (action: string, inputValue: string | null) => void, deliveryKey?: string): void => {
     if (controller.isDisposed() || isArchived(sessionId))
       return
     const settings = notificationSettings.$state
     sequence += 1
+    const tag = notificationTag(sessionId, kind, sequence)
     void showNativeNotification({
       title,
       body: boundText(body, MAX_BODY_CHARS),
-      tag: notificationTag(sessionId, kind, sequence),
+      tag,
       sessionId,
       deliveryKey,
       requireInteraction,
       silent: true,
       actions,
       onAction,
-    }).then((delivered) => {
-      if (delivered && !controller.isDisposed())
-        sound.play(settings.sound, settings.customSound)
+    }).then((accepted) => {
+      if (!accepted || controller.isDisposed())
+        return
+      delivered.set(tag, sessionId)
+      sound.play(settings.sound, settings.customSound)
+      // 等待投递期间用户可能已经回到这个会话：补一次已读检查。
+      dismissViewed()
     })
   }
 
@@ -351,6 +394,8 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   }
 
   const observe = (): void => {
+    // 切会话不会改变「窗口是否在前台」，所以这里单独再看一次已读。
+    dismissViewed()
     const list = readSessions()?.list.getSnapshot()
     if (!list)
       return

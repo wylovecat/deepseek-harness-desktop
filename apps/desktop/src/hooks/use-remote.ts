@@ -15,6 +15,17 @@ type RemoteProgressPhase = RemoteProgress['phase']
 
 export type RemoteMachineRow = { id: string, name: string, state: RemoteConnectionState } & Pick<RemoteMachineListItem, 'color' | 'tintBorder' | 'host' | 'port' | 'user' | 'tunnelBaseUrl' | 'lastError' | 'nextRetryAt' | 'authMethod'> & { progress?: Pick<RemoteProgress, 'phase'> }
 
+export async function loadRemoteMachines(): Promise<{ enabled: boolean, machines: RemoteMachineRow[] }> {
+  try {
+    return machineRowsOf(await getMachines())
+  }
+  catch (error) {
+    if (String(error).startsWith('REMOTE_API_MISSING:'))
+      return { enabled: false, machines: [] }
+    throw error
+  }
+}
+
 interface SwitcherTargets {
   activeId: string | null
   pendingId: string | null
@@ -47,16 +58,7 @@ export function useRemote() {
   const outageLoggedRef = useRef(false)
   const machinesQuery = useQuery({
     queryKey: queryKeys.remoteMachines,
-    queryFn: async () => {
-      try {
-        return machineRowsOf(await getMachines())
-      }
-      catch (error) {
-        if (String(error).startsWith('REMOTE_API_MISSING:'))
-          return { enabled: false, machines: [] as RemoteMachineRow[] }
-        throw error
-      }
-    },
+    queryFn: loadRemoteMachines,
     refetchInterval: 2000,
   })
   const machines = machinesQuery.data?.enabled ? machinesQuery.data.machines : []
@@ -219,6 +221,37 @@ export function useRemote() {
     disconnect.mutate(machineId)
   }
 
+  /**
+   * 等这台机器连上再继续：未连接时先发连接请求，再轮询到 connected / given-up。
+   *
+   * 新窗口打开前用它兜底——否则新窗口自己发起连接、成功后整页刷新一次，
+   * 用户会看到「先跳转再刷新」的两次闪动。
+   */
+  async function ensureConnected(machineId: string, timeoutMs = 180_000): Promise<boolean> {
+    const current = machines.find(machine => machine.id === machineId)
+    if (current?.state === 'connected' && current.tunnelBaseUrl !== undefined)
+      return true
+    try {
+      await postMachinesConnect({ machineId })
+    }
+    catch {
+      // 已在连接中时后端会拒绝重复请求，继续等现有连接的结果
+    }
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const rows = machineRowsOf(await getMachines()).machines
+      const row = rows.find(machine => machine.id === machineId)
+      if (row?.state === 'connected' && row.tunnelBaseUrl !== undefined) {
+        void invalidate()
+        return true
+      }
+      if (row?.state === 'given-up')
+        return false
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+    return false
+  }
+
   return {
     machines,
     enabled,
@@ -233,6 +266,7 @@ export function useRemote() {
     disconnect: disconnectMachine,
     dismissConnect,
     refresh,
+    ensureConnected,
   }
 }
 

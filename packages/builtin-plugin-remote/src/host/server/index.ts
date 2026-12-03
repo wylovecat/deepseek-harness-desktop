@@ -5,6 +5,12 @@ import accessGet from './routes/access.get'
 import accessPost from './routes/access.post'
 import accessTunnelDelete from './routes/access.tunnel.delete'
 import accessTunnelPost from './routes/access.tunnel.post'
+import coreCurrentGet from './routes/core.current.get'
+import coreInstallPost from './routes/core.install.post'
+import coreInstanceGet from './routes/core.instance.get'
+import coreProfilesGet from './routes/core.profiles.get'
+import coreTasksEventsGet from './routes/core.tasks.events.get'
+import coreVersionsGet from './routes/core.versions.get'
 import machinesConnect from './routes/machines.connect.post'
 import machinesDelete from './routes/machines.delete'
 import machinesDisconnect from './routes/machines.disconnect.post'
@@ -12,6 +18,7 @@ import machinesEvents from './routes/machines.events.get'
 import machinesGet from './routes/machines.get'
 import machinesInstall from './routes/machines.install.post'
 import machinesPost from './routes/machines.post'
+import machinesRestart from './routes/machines.restart.post'
 import machinesTest from './routes/machines.test.post'
 import sessionRole from './routes/session.role.get'
 import settingsGet from './routes/settings.get'
@@ -32,7 +39,14 @@ export const server = defineWebServer((app) => {
   app.post('/api/tauri/remote/machines/connect', machinesConnect)
   app.post('/api/tauri/remote/machines/disconnect', machinesDisconnect)
   app.post('/api/tauri/remote/machines/install', machinesInstall)
+  app.post('/api/tauri/remote/machines/restart', machinesRestart)
   app.get('/api/tauri/remote/machines/events', machinesEvents)
+  app.get('/api/tauri/remote/core/current', coreCurrentGet)
+  app.get('/api/tauri/remote/core/instance', coreInstanceGet)
+  app.get('/api/tauri/remote/core/profiles', coreProfilesGet)
+  app.get('/api/tauri/remote/core/versions', coreVersionsGet)
+  app.post('/api/tauri/remote/core/install', coreInstallPost)
+  app.get('/api/tauri/remote/core/tasks/events', coreTasksEventsGet)
   app.get('/api/tauri/remote/sync/preview', syncPreview)
   app.post('/api/tauri/remote/sync/apply', syncApply)
   app.get('/api/tauri/remote/access', accessGet)
